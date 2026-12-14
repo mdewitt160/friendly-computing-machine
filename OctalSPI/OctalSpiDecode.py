@@ -1,0 +1,194 @@
+import numpy as np
+import matplotlib.pyplot as plt
+
+
+class OctalSpiDecode:
+    """Class for decoding Octal SPI waveforms and extracting data."""
+    
+    def __init__(self):
+        """Initialize the OctalSpiDecode instance."""
+        self.initialized = True
+        self.decoded_write_data = None
+        self.decoded_read_data = None
+    
+    def decode_write(self, waveforms, write_start=10, num_bytes=None, byte_duration=5):
+        """
+        Decode write phase data from Octal SPI waveforms (DDR mode).
+        
+        Args:
+            waveforms: Dictionary containing waveform data with time and DQ0-DQ7 signals
+            write_start: Start time of write phase in ns (default 10)
+            num_bytes: Number of bytes in write phase (default None, auto-detect)
+            byte_duration: Duration per byte in ns (default 5 for DDR mode)
+            
+        Returns:
+            str: Decoded ASCII string from write phase
+        """
+        time = waveforms['time']
+        
+        # If num_bytes not specified, auto-detect by looking at DQ data activity and CS signal
+        if num_bytes is None:
+            cs_signal = waveforms['CS']
+            
+            # Find the first point where CS transitions from LOW (0) to HIGH (1)
+            # This marks the end of the write phase
+            write_end = None
+            for i in range(len(cs_signal) - 1):
+                if cs_signal[i] == 0 and cs_signal[i+1] > 0:
+                    write_end = time[i]
+                    break
+            
+            if write_end is not None:
+                num_bytes = int(round((write_end - write_start) / byte_duration))
+            else:
+                # Fallback: use hardcoded 4 if CS signal transition not found
+                num_bytes = 4
+        
+        decoded_string = self._decode_bytes(waveforms, write_start, num_bytes, byte_duration)
+        self.decoded_write_data = decoded_string
+        return decoded_string
+
+    def decode_read(self, waveforms, read_start=None, num_bytes=None, byte_duration=5):
+        """
+        Decode read phase data from Octal SPI waveforms (DDR mode).
+        
+        Args:
+            waveforms: Dictionary containing waveform data with time and DQ0-DQ7 signals
+            read_start: Start time of read phase in ns (default None, auto-detect)
+            num_bytes: Number of bytes in read phase (default None, auto-detect)
+            byte_duration: Duration per byte in ns (default 5 for DDR mode)
+            
+        Returns:
+            str: Decoded ASCII string from read phase
+        """
+        time = waveforms['time']
+        dqs_signal = waveforms['DQS']
+        
+        # Auto-detect read_start by finding when DQS first becomes active
+        if read_start is None:
+            dqs_active_indices = np.where(dqs_signal > 0)[0]
+            if len(dqs_active_indices) > 0:
+                # DQS first goes HIGH at the center of the first byte
+                # So actual read_start is one half-byte (2.5 ns) earlier
+                dqs_first_high = time[dqs_active_indices[0]]
+                read_start = dqs_first_high - byte_duration / 2
+            else:
+                # Fallback: no DQS signal means no read phase
+                self.decoded_read_data = ""
+                return ""
+        
+        # If num_bytes not specified, auto-detect by finding when DQS ends
+        if num_bytes is None:
+            dqs_active_indices = np.where(dqs_signal > 0)[0]
+            if len(dqs_active_indices) > 0:
+                dqs_end = time[dqs_active_indices[-1]]
+                # dqs_end is when the DQS signal last goes HIGH
+                # Calculate num_bytes and round up to ensure we don't lose partial bytes
+                num_bytes = int(np.ceil((dqs_end - read_start) / byte_duration))
+            else:
+                # Fallback: use 0 if DQS signal not found
+                num_bytes = 0
+        
+        # Return empty string if no read data
+        if num_bytes <= 0:
+            self.decoded_read_data = ""
+            return ""
+        
+        decoded_string = self._decode_bytes(waveforms, read_start, num_bytes, byte_duration)
+        self.decoded_read_data = decoded_string
+        return decoded_string
+
+    def _decode_bytes(self, waveforms, start, num_bytes, byte_duration):
+        """Decode bytes sampled at the centers of the specified phase."""
+        time = waveforms['time']
+        decoded_bytes = []
+        for byte_idx in range(num_bytes):
+            sample_time = start + byte_idx * byte_duration + byte_duration / 2
+            time_idx = np.argmin(np.abs(time - sample_time))
+
+            byte_value = 0
+            for bit_idx in range(8):
+                dq_signal = waveforms[f'DQ{bit_idx}']
+                bit_value = int(np.round(dq_signal[time_idx]))
+                byte_value |= (bit_value << bit_idx)
+
+            decoded_bytes.append(chr(byte_value))
+        return ''.join(decoded_bytes)
+
+    def plot_waveforms(self, waveforms, title="Octal SPI Decoded Waveforms", show_window=True, byte_duration=5):
+        """
+        Plot annotated waveforms with decoded write and read data overlays.
+        
+        Args:
+            waveforms: Dictionary containing waveform data with time and DQ0-DQ7 signals
+            title: Title for the plot (default "Octal SPI Decoded Waveforms")
+            show_window: Whether to show interactive window (default True)
+            byte_duration: Duration per byte in ns (default 5 for DDR mode)
+            
+        Returns:
+            matplotlib.figure.Figure: The generated figure object
+        """
+        time = waveforms['time']
+        
+        # Create figure with subplots for each signal (12 total: CLK, CS, DQS, HEX, DQ0-DQ7)
+        fig, axes = plt.subplots(12, 1, figsize=(14, 13), sharex=True)
+        fig.suptitle(title, fontsize=14, fontweight='bold')
+        
+        signals = [
+            (0, 'CLK', 'b-', 'CLK'),
+            (1, 'CS', 'r-', 'CS (active LOW)'),
+            (2, 'DQS', 'g-', 'DQS'),
+        ]
+        signals.extend((4 + i, f'DQ{i}', 'purple', f'DQ{i}') for i in range(8))
+        for axis_idx, signal, color, label in signals:
+            ax = axes[axis_idx]
+            ax.plot(time, waveforms[signal], color, linewidth=2, label=label)
+            ax.set_ylabel(signal, fontweight='bold')
+            ax.set_ylim(-0.1, 1.1)
+            ax.grid(True, alpha=0.3)
+            ax.legend(loc='upper right')
+        
+        # Plot HEX values (decoded bytes as hexadecimal)
+        ax = axes[3]
+        ax.set_ylabel('HEX', fontweight='bold')
+        ax.set_ylim(-0.1, 1.1)
+        ax.grid(True, alpha=0.3)
+        ax.set_yticks([])  # No y-axis ticks for HEX display
+        
+        phases = [
+            (self.decoded_write_data, 'CLK', 0, 'blue', 'darkblue', 7, 'yellow', 0.7),
+            (self.decoded_read_data, 'DQS', 2, 'green', 'darkgreen', 8, 'lightblue', 0.8),
+        ]
+        for data, signal, axis_idx, color, hex_color, bit_size, bit_color, bit_alpha in phases:
+            if not data:
+                continue
+            active = np.where(waveforms[signal] > 0)[0]
+            if len(active) == 0:
+                continue
+            start = time[active[0]]
+            for byte_idx, char in enumerate(data):
+                sample_time = start + (byte_idx + 0.5) * byte_duration - 2.5
+                byte_value = ord(char)
+                axes[axis_idx].text(sample_time, 1.15, char, ha='center', fontsize=10,
+                                    fontweight='bold', color=color)
+                axes[3].text(sample_time, 0.5, f"0x{byte_value:02X}", ha='center',
+                             va='center', fontsize=9, fontweight='bold', color=hex_color)
+                for dq_idx in range(8):
+                    bit_value = (byte_value >> dq_idx) & 1
+                    axes[4 + dq_idx].text(
+                        sample_time, 0.5, str(bit_value), ha='center', va='center',
+                        fontsize=bit_size, fontweight='bold',
+                        bbox=dict(boxstyle='circle', facecolor=bit_color, alpha=bit_alpha))
+        
+        # Set X-axis label
+        axes[-1].set_xlabel('Time (ns)', fontweight='bold')
+        
+        # Adjust layout
+        plt.tight_layout()
+        
+        # Show window if requested
+        if show_window:
+            plt.show()
+        
+        return fig
+
