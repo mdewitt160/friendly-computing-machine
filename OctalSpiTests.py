@@ -291,6 +291,45 @@ class OctalSpiTests(unittest.TestCase):
         # Clean up
         plt.close(fig)
 
+    def test_decoder_plot_annotations(self):
+        waveforms = self.spi_generator.generate_frame("AB", "CD")
+        self.spi_decoder.decode_write(waveforms)
+        self.spi_decoder.decode_read(waveforms)
+        fig = self.spi_decoder.plot_waveforms(waveforms, show_window=False, byte_duration=8)
+        self.addCleanup(plt.close, fig)
+
+        write_start = waveforms['time'][np.flatnonzero(waveforms['CLK'] > 0)[0]]
+        read_start = waveforms['time'][np.flatnonzero(waveforms['DQS'] > 0)[0]]
+        positions = [write_start + 1.5, write_start + 9.5,
+                     read_start + 1.5, read_start + 9.5]
+        self.assertEqual([text.get_text() for text in fig.axes[0].texts], ['A', 'B'])
+        self.assertEqual([text.get_text() for text in fig.axes[2].texts], ['C', 'D'])
+        hex_texts = fig.axes[3].texts
+        self.assertEqual([text.get_text() for text in hex_texts],
+                         ['0x41', '0x42', '0x43', '0x44'])
+        self.assertEqual([text.get_position()[0] for text in hex_texts], positions)
+        self.assertEqual([text.get_color() for text in hex_texts],
+                         ['darkblue', 'darkblue', 'darkgreen', 'darkgreen'])
+        for bit_idx in range(8):
+            texts = fig.axes[4 + bit_idx].texts
+            expected = [str((ord(char) >> bit_idx) & 1) for char in 'ABCD']
+            self.assertEqual([text.get_text() for text in texts], expected)
+            self.assertEqual([text.get_position()[0] for text in texts], positions)
+            self.assertEqual([text.get_fontsize() for text in texts], [7, 7, 8, 8])
+            self.assertEqual([text.get_bbox_patch().get_facecolor() for text in texts],
+                             [matplotlib.colors.to_rgba('yellow', 0.7)] * 2 +
+                             [matplotlib.colors.to_rgba('lightblue', 0.8)] * 2)
+
+    def test_decoder_plot_without_active_phase_signals(self):
+        waveforms = self.spi_generator.generate_frame("AB", "CD")
+        self.spi_decoder.decode_write(waveforms)
+        self.spi_decoder.decode_read(waveforms)
+        waveforms['CLK'] = np.zeros_like(waveforms['CLK'])
+        waveforms['DQS'] = np.zeros_like(waveforms['DQS'])
+        fig = self.spi_decoder.plot_waveforms(waveforms, show_window=False)
+        self.addCleanup(plt.close, fig)
+        self.assertTrue(all(not ax.texts for ax in fig.axes))
+
     def test_decoder_plot_with_custom_data(self):
         """Test decoder plotting with custom write and read data."""
         # Generate with custom split

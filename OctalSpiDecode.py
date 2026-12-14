@@ -134,50 +134,19 @@ class OctalSpiDecode:
         fig, axes = plt.subplots(12, 1, figsize=(14, 13), sharex=True)
         fig.suptitle(title, fontsize=14, fontweight='bold')
         
-        # Plot CLK signal
-        ax = axes[0]
-        ax.plot(time, waveforms['CLK'], 'b-', linewidth=2, label='CLK')
-        ax.set_ylabel('CLK', fontweight='bold')
-        ax.set_ylim(-0.1, 1.1)
-        ax.grid(True, alpha=0.3)
-        ax.legend(loc='upper right')
-        
-        # Annotate write phase byte positions on CLK (centered at clock edges)
-        if self.decoded_write_data:
-            clk_active = np.where(waveforms['CLK'] > 0)[0]
-            if len(clk_active) > 0:
-                clk_start = time[clk_active[0]]
-                for byte_idx, char in enumerate(self.decoded_write_data):
-                    # Place character label at sample point, shifted 1/4 cycle (2.5 ns) to the left
-                    sample_time = clk_start + (byte_idx + 0.5) * byte_duration - 2.5
-                    ax.text(sample_time, 1.15, char, ha='center', fontsize=10, 
-                           fontweight='bold', color='blue')
-        
-        # Plot CS signal
-        ax = axes[1]
-        ax.plot(time, waveforms['CS'], 'r-', linewidth=2, label='CS (active LOW)')
-        ax.set_ylabel('CS', fontweight='bold')
-        ax.set_ylim(-0.1, 1.1)
-        ax.grid(True, alpha=0.3)
-        ax.legend(loc='upper right')
-        
-        # Plot DQS signal
-        ax = axes[2]
-        ax.plot(time, waveforms['DQS'], 'g-', linewidth=2, label='DQS')
-        ax.set_ylabel('DQS', fontweight='bold')
-        ax.set_ylim(-0.1, 1.1)
-        ax.grid(True, alpha=0.3)
-        ax.legend(loc='upper right')
-        
-        # Annotate read phase on DQS (centered at DQS edges)
-        if self.decoded_read_data:
-            dqs_active = np.where(waveforms['DQS'] > 0)[0]
-            if len(dqs_active) > 0:
-                dqs_start = time[dqs_active[0]]
-                for byte_idx, char in enumerate(self.decoded_read_data):
-                    byte_center = dqs_start + (byte_idx + 0.5) * byte_duration - 2.5
-                    ax.text(byte_center, 1.15, char, ha='center', fontsize=10, 
-                           fontweight='bold', color='green')
+        signals = [
+            (0, 'CLK', 'b-', 'CLK'),
+            (1, 'CS', 'r-', 'CS (active LOW)'),
+            (2, 'DQS', 'g-', 'DQS'),
+        ]
+        signals.extend((4 + i, f'DQ{i}', 'purple', f'DQ{i}') for i in range(8))
+        for axis_idx, signal, color, label in signals:
+            ax = axes[axis_idx]
+            ax.plot(time, waveforms[signal], color, linewidth=2, label=label)
+            ax.set_ylabel(signal, fontweight='bold')
+            ax.set_ylim(-0.1, 1.1)
+            ax.grid(True, alpha=0.3)
+            ax.legend(loc='upper right')
         
         # Plot HEX values (decoded bytes as hexadecimal)
         ax = axes[3]
@@ -186,71 +155,30 @@ class OctalSpiDecode:
         ax.grid(True, alpha=0.3)
         ax.set_yticks([])  # No y-axis ticks for HEX display
         
-        # Annotate write phase hex values
-        if self.decoded_write_data:
-            clk_active = np.where(waveforms['CLK'] > 0)[0]
-            if len(clk_active) > 0:
-                clk_start = time[clk_active[0]]
-                for byte_idx, char in enumerate(self.decoded_write_data):
-                    byte_value = ord(char)
-                    hex_str = f"0x{byte_value:02X}"
-                    sample_time = clk_start + (byte_idx + 0.5) * byte_duration - 2.5
-                    ax.text(sample_time, 0.5, hex_str, ha='center', va='center', 
-                           fontsize=9, fontweight='bold', color='darkblue')
-        
-        # Annotate read phase hex values
-        if self.decoded_read_data:
-            dqs_active = np.where(waveforms['DQS'] > 0)[0]
-            if len(dqs_active) > 0:
-                dqs_start = time[dqs_active[0]]
-                for byte_idx, char in enumerate(self.decoded_read_data):
-                    byte_value = ord(char)
-                    hex_str = f"0x{byte_value:02X}"
-                    sample_time = dqs_start + (byte_idx + 0.5) * byte_duration - 2.5
-                    ax.text(sample_time, 0.5, hex_str, ha='center', va='center', 
-                           fontsize=9, fontweight='bold', color='darkgreen')
-        
-        # Plot DQ lines (data lines)
-        for dq_idx in range(8):
-            ax = axes[4 + dq_idx]
-            dq_signal = waveforms[f'DQ{dq_idx}']
-            ax.plot(time, dq_signal, 'purple', linewidth=2, label=f'DQ{dq_idx}')
-            ax.set_ylabel(f'DQ{dq_idx}', fontweight='bold')
-            ax.set_ylim(-0.1, 1.1)
-            ax.grid(True, alpha=0.3)
-            ax.legend(loc='upper right')
-            
-            # Add bit value annotations for write phase at clock edges (DQ-specific)
-            if self.decoded_write_data:
-                clk_active = np.where(waveforms['CLK'] > 0)[0]
-                if len(clk_active) > 0:
-                    clk_start = time[clk_active[0]]
-                    for byte_idx, char in enumerate(self.decoded_write_data):
-                        byte_value = ord(char)
-                        bit_value = (byte_value >> dq_idx) & 1
-                        # Sample time shifted 1/4 cycle to the left
-                        sample_time = clk_start + (byte_idx + 0.5) * byte_duration - 2.5
-                        # Position bit annotation at clock edge center, mid-height
-                        ax.text(sample_time, 0.5, str(bit_value), 
-                               ha='center', va='center', fontsize=7, 
-                               fontweight='bold', 
-                               bbox=dict(boxstyle='circle', facecolor='yellow', alpha=0.7))
-            
-            # Add bit value annotations for read phase at DQS edges (DQ-specific)
-            if self.decoded_read_data:
-                dqs_active = np.where(waveforms['DQS'] > 0)[0]
-                if len(dqs_active) > 0:
-                    dqs_start = time[dqs_active[0]]
-                    for byte_idx, char in enumerate(self.decoded_read_data):
-                        byte_value = ord(char)
-                        bit_value = (byte_value >> dq_idx) & 1
-                        # Sample time shifted 1/4 cycle to the left
-                        sample_time = dqs_start + (byte_idx + 0.5) * byte_duration - 2.5
-                        # Position annotation centered at signal level (y=0.5)
-                        ax.text(sample_time, 0.5, str(bit_value), 
-                               ha='center', va='center', fontsize=8, 
-                               fontweight='bold',
-                               bbox=dict(boxstyle='circle', facecolor='lightblue', alpha=0.8))
+        phases = [
+            (self.decoded_write_data, 'CLK', 0, 'blue', 'darkblue', 7, 'yellow', 0.7),
+            (self.decoded_read_data, 'DQS', 2, 'green', 'darkgreen', 8, 'lightblue', 0.8),
+        ]
+        for data, signal, axis_idx, color, hex_color, bit_size, bit_color, bit_alpha in phases:
+            if not data:
+                continue
+            active = np.where(waveforms[signal] > 0)[0]
+            if len(active) == 0:
+                continue
+            start = time[active[0]]
+            for byte_idx, char in enumerate(data):
+                sample_time = start + (byte_idx + 0.5) * byte_duration - 2.5
+                byte_value = ord(char)
+                axes[axis_idx].text(sample_time, 1.15, char, ha='center', fontsize=10,
+                                    fontweight='bold', color=color)
+                axes[3].text(sample_time, 0.5, f"0x{byte_value:02X}", ha='center',
+                             va='center', fontsize=9, fontweight='bold', color=hex_color)
+                for dq_idx in range(8):
+                    bit_value = (byte_value >> dq_idx) & 1
+                    axes[4 + dq_idx].text(
+                        sample_time, 0.5, str(bit_value), ha='center', va='center',
+                        fontsize=bit_size, fontweight='bold',
+                        bbox=dict(boxstyle='circle', facecolor=bit_color, alpha=bit_alpha))
         
         # Set X-axis label
         axes[-1].set_xlabel('Time (ns)', fontweight='bold')
