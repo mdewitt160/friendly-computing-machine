@@ -177,6 +177,36 @@ class OctalSpiTests(unittest.TestCase):
             self.assertEqual(decoded_string[i], char, 
                            f"Byte {i} mismatch: expected '{char}', got '{decoded_string[i]}'")
 
+    def test_decode_explicit_phase_windows(self):
+        """Both phases sample explicit windows using the requested byte duration."""
+        values = np.array([0, 0x81, 0, 0x42, 0, 0xFF, 0, 0x01])
+        waveforms = {
+            'time': np.arange(len(values)),
+            'DQS': np.zeros(len(values)),
+        }
+        for bit_idx in range(8):
+            waveforms[f'DQ{bit_idx}'] = (values >> bit_idx) & 1
+
+        decoded_write = self.spi_decoder.decode_write(
+            waveforms, write_start=0, num_bytes=2, byte_duration=2)
+        decoded_read = self.spi_decoder.decode_read(
+            waveforms, read_start=4, num_bytes=2, byte_duration=2)
+
+        self.assertEqual(decoded_write, '\x81B')
+        self.assertEqual(decoded_read, '\xff\x01')
+        self.assertEqual(self.spi_decoder.decoded_write_data, decoded_write)
+        self.assertEqual(self.spi_decoder.decoded_read_data, decoded_read)
+
+    def test_decode_empty_phases_clear_stored_data(self):
+        waveforms = self.spi_generator.generate_frame("AB", "CD")
+        self.spi_decoder.decode_write(waveforms)
+        self.spi_decoder.decode_read(waveforms)
+
+        self.assertEqual(self.spi_decoder.decode_write(waveforms, num_bytes=0), "")
+        self.assertEqual(self.spi_decoder.decoded_write_data, "")
+        self.assertEqual(self.spi_decoder.decode_read(waveforms, num_bytes=0), "")
+        self.assertEqual(self.spi_decoder.decoded_read_data, "")
+
     def test_decode_write_and_read_together(self):
         """Test decoding both write and read phases in a single transaction."""
         # Generate frame with specific data

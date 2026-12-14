@@ -44,31 +44,7 @@ class OctalSpiDecode:
                 # Fallback: use hardcoded 4 if CS signal transition not found
                 num_bytes = 4
         
-        decoded_bytes = []
-        
-        # Extract each byte
-        for byte_idx in range(num_bytes):
-            byte_start = write_start + byte_idx * byte_duration
-            byte_end = byte_start + byte_duration
-            
-            # Find the middle of the byte window for sampling
-            sample_time = byte_start + byte_duration / 2
-            
-            # Find the closest time index
-            time_idx = np.argmin(np.abs(time - sample_time))
-            
-            # Extract bit values from DQ0-DQ7 at this time
-            byte_value = 0
-            for bit_idx in range(8):
-                dq_signal = waveforms[f'DQ{bit_idx}']
-                bit_value = int(np.round(dq_signal[time_idx]))
-                # DQ0 is LSB (bit 0), DQ7 is MSB (bit 7)
-                byte_value |= (bit_value << bit_idx)
-            
-            # Convert byte to ASCII character
-            decoded_bytes.append(chr(byte_value))
-        
-        decoded_string = ''.join(decoded_bytes)
+        decoded_string = self._decode_bytes(waveforms, write_start, num_bytes, byte_duration)
         self.decoded_write_data = decoded_string
         return decoded_string
 
@@ -118,33 +94,26 @@ class OctalSpiDecode:
             self.decoded_read_data = ""
             return ""
         
+        decoded_string = self._decode_bytes(waveforms, read_start, num_bytes, byte_duration)
+        self.decoded_read_data = decoded_string
+        return decoded_string
+
+    def _decode_bytes(self, waveforms, start, num_bytes, byte_duration):
+        """Decode bytes sampled at the centers of the specified phase."""
+        time = waveforms['time']
         decoded_bytes = []
-        
-        # Extract each byte
         for byte_idx in range(num_bytes):
-            byte_start = read_start + byte_idx * byte_duration
-            byte_end = byte_start + byte_duration
-            
-            # Find the middle of the byte window for sampling
-            sample_time = byte_start + byte_duration / 2
-            
-            # Find the closest time index
+            sample_time = start + byte_idx * byte_duration + byte_duration / 2
             time_idx = np.argmin(np.abs(time - sample_time))
-            
-            # Extract bit values from DQ0-DQ7 at this time
+
             byte_value = 0
             for bit_idx in range(8):
                 dq_signal = waveforms[f'DQ{bit_idx}']
                 bit_value = int(np.round(dq_signal[time_idx]))
-                # DQ0 is LSB (bit 0), DQ7 is MSB (bit 7)
                 byte_value |= (bit_value << bit_idx)
-            
-            # Convert byte to ASCII character
+
             decoded_bytes.append(chr(byte_value))
-        
-        decoded_string = ''.join(decoded_bytes)
-        self.decoded_read_data = decoded_string
-        return decoded_string
+        return ''.join(decoded_bytes)
 
     def plot_waveforms(self, waveforms, title="Octal SPI Decoded Waveforms", show_window=True, byte_duration=5):
         """
